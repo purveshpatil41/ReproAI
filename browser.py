@@ -1,6 +1,6 @@
 from pathlib import Path
-from typing import Optional
-from playwright.sync_api import Browser, Page, Playwright, sync_playwright
+from typing import Callable, Optional
+from playwright.sync_api import Browser, Page, Playwright, Route, sync_playwright
 
 from schemas import AgentAction, BoundingBox, UIElement
 from visual_grounding import annotate_screenshot
@@ -70,14 +70,36 @@ _DETECT_ELEMENTS_JS = """
 class BrowserController:
     """Website-independent Playwright controller with Set-of-Mark grounding."""
 
-    def __init__(self, headless: bool = True, viewport_width: int = 1280, viewport_height: int = 720):
+    def __init__(
+        self,
+        headless: bool = True,
+        viewport_width: int = 1280,
+        viewport_height: int = 720,
+        url_validator: Optional[Callable[[str], str]] = None,
+    ):
         self.headless = headless
         self.viewport_width = viewport_width
         self.viewport_height = viewport_height
+        self.url_validator = url_validator
         self._playwright: Optional[Playwright] = None
         self._browser: Optional[Browser] = None
         self.page: Optional[Page] = None
         self._elements: dict[int, UIElement] = {}
+        self.blocked_requests: list[str] = []
+
+    def _handle_route(self, route: Route) -> None:
+        url = route.request.url
+        if url.startswith(("data:", "blob:", "about:")):
+            route.continue_()
+            return
+        if self.url_validator is not None:
+            try:
+                self.url_validator(url)
+            except ValueError:
+                self.blocked_requests.append(url)
+                route.abort("blockedbyclient")
+                return
+        route.continue_()
 
     def start(self) -> "BrowserController":
         self._playwright = sync_playwright().start()
@@ -85,6 +107,8 @@ class BrowserController:
         self.page = self._browser.new_page(
             viewport={"width": self.viewport_width, "height": self.viewport_height}
         )
+        if self.url_validator is not None:
+            self.page.route("**/*", self._handle_route)
         return self
 
     #resource cleanup.
@@ -109,6 +133,8 @@ class BrowserController:
         return self.page
 
     def navigate(self, url: str) -> list[UIElement]:
+        if self.url_validator is not None:
+            self.url_validator(url)
         page = self._require_page()
         page.goto(url, wait_until="domcontentloaded")
         page.wait_for_timeout(200)

@@ -66,3 +66,20 @@ class StepRecord(BaseModel):
     raw_screenshot: str
     annotated_screenshot: str
     verification: VerificationResult
+    error: Optional[str] = None
+
+
+RunStatus = Literal["reproduced", "finished_unverified", "max_steps_reached", "fatal_error"]
+
+
+class AgentRunResult(BaseModel):
+    """Structured outcome of a full ReproAgent.run() execution."""
+
+    status: RunStatus
+    bug_reproduced: bool = False
+    verification: Optional[VerificationResult] = None
+    step_count: int = Field(default=0, ge=0)
+    duration_seconds: float = Field(default=0.0, ge=0.0)
+    evidence_dir: str
+    history: list[StepRecord] = Field(default_factory=list)
+    error: Optional[str] = None
