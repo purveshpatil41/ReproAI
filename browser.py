@@ -87,6 +87,7 @@ class BrowserController:
         )
         return self
 
+    #resource cleanup.
     def close(self) -> None:
         if self._browser:
             self._browser.close()
