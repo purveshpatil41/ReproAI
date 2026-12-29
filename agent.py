@@ -68,21 +68,27 @@ class ReproAgent:
         target_url: str,
         bug_report: str,
         max_steps: int = 15,
+        max_duration_seconds: float = 180.0,
         evidence_dir: Optional[str | Path] = None,
         browser_controller: Optional[BrowserController] = None,
         gemma_client: Optional[GemmaClient] = None,
         verifier_fn: Optional[Callable[..., VerificationResult]] = None,
         cart_reader_fn: Optional[Callable[[Any], dict[str, Any]]] = None,
+        event_callback: Optional[Callable[[str, dict[str, Any]], None]] = None,
         headless: bool = True,
     ):
         if not bug_report or not bug_report.strip():
             raise ValueError("bug_report must be a non-empty string.")
         if max_steps < 1:
             raise ValueError("max_steps must be at least 1.")
+        if max_duration_seconds <= 0:
+            raise ValueError("max_duration_seconds must be positive.")
 
         self.target_url = validate_allowed_url(target_url)
         self.bug_report = bug_report.strip()
         self.max_steps = max_steps
+        self.max_duration_seconds = max_duration_seconds
+        self.event_callback = event_callback
 
         if evidence_dir is None:
             run_id = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -95,7 +101,14 @@ class ReproAgent:
             headless=headless,
             url_validator=validate_allowed_url,
         )
-        self.gemma = gemma_client or GemmaClient()
+        self.gemma = gemma_client or GemmaClient(
+            event_callback=self._on_gemma_event if event_callback else None
+        )
+        if event_callback and getattr(self.gemma, "event_callback", None) is None:
+            try:
+                self.gemma.event_callback = self._on_gemma_event
+            except Exception:
+                pass
         self.verifier_fn = verifier_fn or verifier.verify_page
         self.cart_reader_fn = cart_reader_fn or verifier.read_cart_state
 
@@ -108,6 +121,14 @@ class ReproAgent:
         self.previous_discount: Optional[Decimal] = None
         self.item_removed_after_coupon: bool = False
         self.last_verification: Optional[VerificationResult] = None
+
+    def _emit(self, message: str, **payload: Any) -> None:
+        if self.event_callback is not None:
+            data = {"step": len(self.history) + 1, "max_steps": self.max_steps, **payload}
+            self.event_callback(message, data)
+
+    def _on_gemma_event(self, message: str) -> None:
+        self._emit(message)
 
     def ensure_allowed_navigation(self, url: str) -> str:
         """Validate a URL before navigating or after detecting a browser redirect."""
@@ -173,6 +194,11 @@ class ReproAgent:
 
         # 1. Observe current UI and cart state
         elements = self.browser.capture_and_annotate(raw_path, annotated_path)
+        self._emit(
+            "Screenshot captured",
+            raw_screenshot=str(raw_path),
+            annotated_screenshot=str(annotated_path),
+        )
         try:
             before_state = self.cart_reader_fn(page)
         except Exception as exc:
@@ -202,6 +228,19 @@ class ReproAgent:
             # API failure after GemmaClient retries/fallback are exhausted -> fatal
             raise RuntimeError(f"Gemma API failure at step {step_num}: {exc}") from exc
 
+        resolved_selector: Optional[str] = None
+        matched_text: str = ""
+        if action.element_id is not None:
+            matched = next(
+                (e for e in elements if e.element_id == action.element_id), None
+            )
+            if matched is not None:
+                resolved_selector = matched.selector
+                matched_text = matched.text
+
+        action_label = matched_text or action.action
+        self._emit(f"Gemma selected {action.action} ({action_label})")
+
         try:
             self._validate_action_against_observation(action, elements)
             # 3. Act (execute exactly one action; finish() does not mean bug reproduced)
@@ -209,6 +248,7 @@ class ReproAgent:
                 self.browser.execute_action(action)
                 if getattr(page, "url", None):
                     self.ensure_allowed_navigation(page.url)
+                self._emit("Browser action executed")
         except Exception as exc:
             # Recoverable action/validation error: feed back to Gemma via history
             msg = f"Action validation/execution failed: {exc}"
@@ -216,6 +256,7 @@ class ReproAgent:
             record = StepRecord(
                 step=step_num,
                 action=action,
+                selector=resolved_selector,
                 raw_screenshot=str(raw_path),
                 annotated_screenshot=str(annotated_path),
                 verification=verification,
@@ -227,6 +268,11 @@ class ReproAgent:
 
         # 4. Capture resulting state & run deterministic verification
         self.browser.capture_and_annotate(after_raw_path, after_annotated_path)
+        self._emit(
+            "Updated screenshot captured",
+            raw_screenshot=str(after_raw_path),
+            annotated_screenshot=str(after_annotated_path),
+        )
         try:
             after_state = self.cart_reader_fn(page)
             self.previous_cart_state = before_state
@@ -256,25 +302,42 @@ class ReproAgent:
         record = StepRecord(
             step=step_num,
             action=action,
+            selector=resolved_selector,
             raw_screenshot=str(after_raw_path),
             annotated_screenshot=str(after_annotated_path),
             verification=verification,
         )
         self.last_verification = verification
         self.history.append(record)
+        self._emit(
+            "Cart verification completed",
+            bug_reproduced=verification.bug_reproduced,
+            details=verification.details,
+        )
         return record
 
     def run(self) -> AgentRunResult:
         """Run the Observe-Reason-Act-Verify loop until a stopping condition is met."""
         start_time = time.perf_counter()
+        if isinstance(self.gemma, GemmaClient):
+            self.gemma.set_deadline(start_time + self.max_duration_seconds)
         status = "max_steps_reached"
         fatal_error: Optional[str] = None
 
         try:
             self.browser.start()
             self.browser.navigate(self.target_url)
+            self._emit("Browser initialized")
 
             for _ in range(self.max_steps):
+                if (time.perf_counter() - start_time) > self.max_duration_seconds:
+                    status = "fatal_error"
+                    fatal_error = (
+                        f"Execution deadline exceeded ({self.max_duration_seconds:.1f}s)."
+                    )
+                    self._emit(fatal_error)
+                    break
+
                 record = self.step()
 
                 if record.verification.bug_reproduced:

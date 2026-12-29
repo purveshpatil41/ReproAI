@@ -1,0 +1,126 @@
+{
+  "bug_report": "[SIMULATED DEMO] The cart total becomes incorrect when I apply discount coupon SAVE20 and remove an item.",
+  "target_url": "demo_site/index.html (local file URL at runtime)",
+  "status": "reproduced",
+  "bug_reproduced": true,
+  "step_count": 5,
+  "duration_seconds": 3.087,
+  "evidence_dir": "docs/evidence",
+  "error": null,
+  "verification": {
+    "bug_reproduced": true,
+    "bug_name": "stale_discount_after_item_removal",
+    "expected": "$64.00",
+    "actual": "$44.00",
+    "details": "Stale SAVE20 discount detected after item removal: subtotal=$80.00, expected discount=$16.00 -> total=$64.00, displayed discount=$36.00 -> total=$44.00."
+  },
+  "steps": [
+    {
+      "step": 1,
+      "action": {
+        "action": "click",
+        "element_id": 1,
+        "text": null,
+        "direction": null,
+        "url": null,
+        "reasoning": "[Simulated] Add Wireless Headphones ($100) to cart."
+      },
+      "raw_screenshot": "docs/evidence/step_01_after_raw.png",
+      "annotated_screenshot": "docs/evidence/step_01_after_annotated.png",
+      "verification": {
+        "bug_reproduced": false,
+        "bug_name": null,
+        "expected": "$100.00",
+        "actual": "$100.00",
+        "details": "Cart subtotal, discount, and total are correct ($100.00)."
+      },
+      "error": null
+    },
+    {
+      "step": 2,
+      "action": {
+        "action": "click",
+        "element_id": 2,
+        "text": null,
+        "direction": null,
+        "url": null,
+        "reasoning": "[Simulated] Add Mechanical Keyboard ($80) to cart."
+      },
+      "raw_screenshot": "docs/evidence/step_02_after_raw.png",
+      "annotated_screenshot": "docs/evidence/step_02_after_annotated.png",
+      "verification": {
+        "bug_reproduced": false,
+        "bug_name": null,
+        "expected": "$180.00",
+        "actual": "$180.00",
+        "details": "Cart subtotal, discount, and total are correct ($180.00)."
+      },
+      "error": null
+    },
+    {
+      "step": 3,
+      "action": {
+        "action": "type",
+        "element_id": 10,
+        "text": "SAVE20",
+        "direction": null,
+        "url": null,
+        "reasoning": "[Simulated] Enter discount coupon SAVE20."
+      },
+      "raw_screenshot": "docs/evidence/step_03_after_raw.png",
+      "annotated_screenshot": "docs/evidence/step_03_after_annotated.png",
+      "verification": {
+        "bug_reproduced": false,
+        "bug_name": null,
+        "expected": "$180.00",
+        "actual": "$180.00",
+        "details": "Cart subtotal, discount, and total are correct ($180.00)."
+      },
+      "error": null
+    },
+    {
+      "step": 4,
+      "action": {
+        "action": "click",
+        "element_id": 11,
+        "text": null,
+        "direction": null,
+        "url": null,
+        "reasoning": "[Simulated] Apply coupon SAVE20."
+      },
+      "raw_screenshot": "docs/evidence/step_04_after_raw.png",
+      "annotated_screenshot": "docs/evidence/step_04_after_annotated.png",
+      "verification": {
+        "bug_reproduced": false,
+        "bug_name": null,
+        "expected": "$144.00",
+        "actual": "$144.00",
+        "details": "Cart subtotal, discount, and total are correct ($144.00)."
+      },
+      "error": null
+    },
+    {
+      "step": 5,
+      "action": {
+        "action": "click",
+        "element_id": 6,
+        "text": null,
+        "direction": null,
+        "url": null,
+        "reasoning": "[Simulated] Remove Wireless Headphones to verify discount recalculation."
+      },
+      "raw_screenshot": "docs/evidence/step_05_after_raw.png",
+      "annotated_screenshot": "docs/evidence/step_05_after_annotated.png",
+      "verification": {
+        "bug_reproduced": true,
+        "bug_name": "stale_discount_after_item_removal",
+        "expected": "$64.00",
+        "actual": "$44.00",
+        "details": "Stale SAVE20 discount detected after item removal: subtotal=$80.00, expected discount=$16.00 -> total=$64.00, displayed discount=$36.00 -> total=$44.00."
+      },
+      "error": null
+    }
+  ],
+  "execution_mode": "simulated",
+  "evidence_note": "Recorded simulated run; paths normalized for publication. Not live AI evidence."
+}

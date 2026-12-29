@@ -32,6 +32,11 @@ def _make_ok_response(element_id: int = 1):
     return SimpleNamespace(function_calls=[fc], text=None)
 
 
+@pytest.fixture(autouse=True)
+def gemini_default(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+
+
 @pytest.fixture
 def dummy_screenshot(tmp_path):
     img_path = tmp_path / "test.png"
@@ -128,3 +133,173 @@ def test_non_transient_400_raises_without_retry(monkeypatch, dummy_screenshot, s
         client.decide_next_action("Cart bug", dummy_screenshot, sample_elements, [])
 
     assert mock_generate.call_count == 1
+
+
+def test_hf_image_tools_and_sticky_routing(monkeypatch, dummy_screenshot, sample_elements):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setenv("HF_TOKEN", "hf_test")
+    client = GemmaClient(provider="gemini", max_retries=0)
+    generate = MagicMock(side_effect=_make_503_error())
+    client.client = SimpleNamespace(models=SimpleNamespace(generate_content=generate))
+    hf_response = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(tool_calls=[
+        SimpleNamespace(function=SimpleNamespace(name="click", arguments='{"element_id":1,"reasoning":"test"}'))
+    ]))])
+    with patch("gemma_client.InferenceClient") as hf:
+        hf.return_value.chat_completion.return_value = hf_response
+        for _ in range(2):
+            assert client.decide_next_action("bug", dummy_screenshot, sample_elements, []).element_id == 1
+        assert generate.call_count == 2
+        assert hf.return_value.chat_completion.call_count == 2
+        payload = hf.return_value.chat_completion.call_args.kwargs
+        assert payload["messages"][0]["content"][1]["image_url"]["url"].startswith("data:image/png;base64,")
+        assert len(payload["tools"]) == 5
+        assert payload["tools"][0]["function"]["parameters"]["type"] == "object"
+
+
+def test_direct_hf_and_deadline(monkeypatch, dummy_screenshot, sample_elements):
+    import time
+    monkeypatch.setenv("HF_TOKEN", "hf_test")
+    client = GemmaClient(provider="huggingface")
+    client.set_deadline(time.perf_counter() - 1)
+    with patch("gemma_client.InferenceClient") as hf:
+        with pytest.raises(TimeoutError):
+            client.decide_next_action("bug", dummy_screenshot, sample_elements, [])
+        hf.assert_not_called()
+
+
+def test_deadline_caps_request_timeout(monkeypatch, dummy_screenshot, sample_elements):
+    import time
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    client = GemmaClient(provider="gemini", request_timeout_seconds=30)
+    client.set_deadline(time.perf_counter() + 2)
+    generate = MagicMock(return_value=_make_ok_response())
+    client.client = SimpleNamespace(models=SimpleNamespace(generate_content=generate))
+    client.decide_next_action("bug", dummy_screenshot, sample_elements, [])
+    assert 0 < generate.call_args.kwargs["config"].http_options.timeout <= 2000
+
+
+def test_hf_transient_retry(monkeypatch, dummy_screenshot, sample_elements):
+    monkeypatch.setenv("HF_TOKEN", "hf_test")
+    client = GemmaClient(provider="huggingface", max_retries=1)
+    error = RuntimeError("unavailable")
+    error.response = SimpleNamespace(status_code=503, headers={})
+    with patch.object(client, "_generate_huggingface", side_effect=[error, _make_ok_response()]) as generate, patch("gemma_client.time.sleep"):
+        assert client.decide_next_action("bug", dummy_screenshot, sample_elements, []).action == "click"
+        assert generate.call_count == 2
+
+
+def test_deadline_prevents_long_backoff(monkeypatch, dummy_screenshot, sample_elements):
+    import time
+    monkeypatch.setenv("HF_TOKEN", "hf_test")
+    client = GemmaClient(provider="huggingface", base_delay=10)
+    client.set_deadline(time.perf_counter() + 1)
+    with patch.object(client, "_generate_huggingface", side_effect=_make_503_error()), patch("gemma_client.time.sleep") as sleep:
+        with pytest.raises(TimeoutError):
+            client.decide_next_action("bug", dummy_screenshot, sample_elements, [])
+        sleep.assert_not_called()
+
+
+def test_hf_invalid_action_never_becomes_sticky(monkeypatch, dummy_screenshot, sample_elements):
+    monkeypatch.setenv("HF_TOKEN", "hf_test")
+    client = GemmaClient(provider="huggingface")
+    response = SimpleNamespace(function_calls=[SimpleNamespace(name="type", args={"element_id": 1})])
+    with patch.object(client, "_generate_huggingface", return_value=response):
+        with pytest.raises(ValueError):
+            client.decide_next_action("bug", dummy_screenshot, sample_elements, [])
+    assert client._active_route is None
+
+
+@pytest.fixture
+def ollama_response():
+    return SimpleNamespace(message=SimpleNamespace(tool_calls=[SimpleNamespace(
+        function=SimpleNamespace(name="click", arguments={"element_id": 1, "reasoning": "test"})
+    )]))
+
+
+def test_ollama_payload_and_direct_sticky_route(monkeypatch, dummy_screenshot, sample_elements, ollama_response):
+    from schemas import StepRecord, AgentAction, VerificationResult
+    monkeypatch.setenv("LLM_PROVIDER", "ollama")
+    monkeypatch.setenv("OLLAMA_NUM_CTX", "4096")
+    monkeypatch.setenv("OLLAMA_THINK", "false")
+    client = GemmaClient()
+    history = [StepRecord(step=1, action=AgentAction(action="finish", reasoning="prior"),
+        raw_screenshot="raw.png", annotated_screenshot="ann.png",
+        verification=VerificationResult(bug_reproduced=False, details="prior observation"))]
+    with patch("gemma_client.OllamaClient") as sdk, patch.object(client, "_generate_huggingface") as hf:
+        sdk.return_value.chat.return_value = ollama_response
+        for _ in range(2):
+            assert client.decide_next_action("Cart bug", dummy_screenshot, sample_elements, history).element_id == 1
+        kwargs = sdk.return_value.chat.call_args.kwargs
+        assert kwargs["model"] == "gemma4:e2b"
+        assert kwargs["think"] is False
+        assert kwargs["options"]["num_ctx"] == 4096
+        message = kwargs["messages"][0]
+        assert message["images"][0].startswith(b"\x89PNG")
+        assert all(text in message["content"] for text in ("Cart bug", "Add to Cart", "Step 1", "prior observation"))
+        assert len(kwargs["tools"]) == 5
+        assert kwargs["tools"][0]["function"]["parameters"]["type"] == "object"
+        assert client._active_route == ("ollama", "gemma4:e2b")
+        hf.assert_not_called()
+
+
+def test_ollama_think_compatibility(monkeypatch, dummy_screenshot, sample_elements, ollama_response):
+    from ollama import ResponseError
+    monkeypatch.setenv("OLLAMA_THINK", "false")
+    client = GemmaClient(provider="ollama")
+    with patch("gemma_client.OllamaClient") as sdk:
+        sdk.return_value.chat.side_effect = [ResponseError("does not support thinking", 400), ollama_response]
+        client.decide_next_action("bug", dummy_screenshot, sample_elements, [])
+        assert sdk.return_value.chat.call_count == 2
+        assert "think" not in sdk.return_value.chat.call_args.kwargs
+
+
+@pytest.mark.parametrize("calls", [[], [SimpleNamespace(function=SimpleNamespace(name="type", arguments={"element_id": 1}))]])
+def test_ollama_invalid_calls(calls, dummy_screenshot, sample_elements):
+    client = GemmaClient(provider="ollama")
+    with patch("gemma_client.OllamaClient") as sdk:
+        sdk.return_value.chat.return_value = SimpleNamespace(message=SimpleNamespace(tool_calls=calls))
+        with pytest.raises(ValueError):
+            client.decide_next_action("bug", dummy_screenshot, sample_elements, [])
+        assert client._active_route is None
+
+
+def test_ollama_timeout_retry_and_deadline(dummy_screenshot, sample_elements, ollama_response):
+    import time
+    import httpx
+    client = GemmaClient(provider="ollama", max_retries=1, base_delay=0)
+    client.set_deadline(time.perf_counter() + 2)
+    with patch("gemma_client.OllamaClient") as sdk:
+        sdk.return_value.chat.side_effect = [httpx.ReadTimeout("timeout"), ollama_response]
+        client.decide_next_action("bug", dummy_screenshot, sample_elements, [])
+        assert sdk.return_value.chat.call_count == 2
+        assert 0 < sdk.call_args.kwargs["timeout"] <= 2
+    client.set_deadline(time.perf_counter() - 1)
+    with patch("gemma_client.OllamaClient") as sdk:
+        with pytest.raises(TimeoutError):
+            client.decide_next_action("bug", dummy_screenshot, sample_elements, [])
+        sdk.assert_not_called()
+
+
+def test_ollama_missing_model_not_retried(dummy_screenshot, sample_elements):
+    from ollama import ResponseError
+    client = GemmaClient(provider="ollama")
+    with patch("gemma_client.OllamaClient") as sdk:
+        sdk.return_value.chat.side_effect = ResponseError("model not found", 404)
+        with pytest.raises(ResponseError):
+            client.decide_next_action("bug", dummy_screenshot, sample_elements, [])
+        assert sdk.return_value.chat.call_count == 1
+
+
+def test_ollama_config(monkeypatch, dummy_screenshot, sample_elements, ollama_response):
+    monkeypatch.setenv("OLLAMA_MODEL", "gemma4:e2b")
+    monkeypatch.setenv("OLLAMA_NUM_CTX", "8192")
+    monkeypatch.setenv("OLLAMA_THINK", "auto")
+    client = GemmaClient(provider="ollama")
+    with patch("gemma_client.OllamaClient") as sdk:
+        sdk.return_value.chat.return_value = ollama_response
+        client.decide_next_action("bug", dummy_screenshot, sample_elements, [])
+        assert "think" not in sdk.return_value.chat.call_args.kwargs
+        assert sdk.return_value.chat.call_args.kwargs["options"]["num_ctx"] == 8192
+    monkeypatch.setenv("OLLAMA_MODEL", "other-model")
+    with pytest.raises(ValueError, match="Gemma 4"):
+        GemmaClient(provider="ollama")

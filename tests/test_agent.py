@@ -376,3 +376,65 @@ def test_run_handles_fatal_error_preserves_history_and_cleans_up_browser(tmp_pat
     assert result.step_count == 1  # Step 1 history preserved before Step 2 fatal API error
     assert "503 UNAVAILABLE" in (result.error or "")
     mock_browser.close.assert_called_once()
+
+
+def test_run_emits_live_callbacks_and_enforces_deadline(tmp_path):
+    demo_uri = Path("demo_site/index.html").resolve().as_uri()
+    mock_browser = _make_mock_browser(demo_uri, _make_elements())
+    mock_gemma = MagicMock()
+    mock_gemma.event_callback = None
+    mock_gemma.decide_next_action.return_value = AgentAction(
+        action="click", element_id=1, reasoning="Click"
+    )
+    state = {
+        "items": [],
+        "coupon_status": "",
+        "subtotal_text": "$0.00",
+        "discount_text": "-$0.00",
+        "total_text": "$0.00",
+    }
+
+    events: list[tuple[str, dict]] = []
+    agent = ReproAgent(
+        target_url=demo_uri,
+        bug_report="Cart bug.",
+        max_steps=5,
+        max_duration_seconds=5.0,
+        evidence_dir=tmp_path / "evidence",
+        browser_controller=mock_browser,
+        gemma_client=mock_gemma,
+        verifier_fn=lambda page, item_removed=False: verifier.verify_cart_state(
+            state, item_removed=item_removed
+        ),
+        cart_reader_fn=MagicMock(return_value=state),
+        event_callback=lambda msg, payload: events.append((msg, payload)),
+    )
+
+    result = agent.run()
+    assert result.status == "max_steps_reached"
+    messages = [m for m, _ in events]
+    assert "Browser initialized" in messages
+    assert "Screenshot captured" in messages
+    assert any(m.startswith("Gemma selected click") for m in messages)
+    assert "Browser action executed" in messages
+    assert "Cart verification completed" in messages
+
+    # Now verify bounded execution deadline terminates the run
+    events_deadline: list[str] = []
+    agent_deadline = ReproAgent(
+        target_url=demo_uri,
+        bug_report="Cart bug.",
+        max_steps=5,
+        max_duration_seconds=0.0001,
+        evidence_dir=tmp_path / "evidence_dl",
+        browser_controller=mock_browser,
+        gemma_client=mock_gemma,
+        verifier_fn=lambda page, item_removed=False: verifier.verify_cart_state(
+            state, item_removed=item_removed
+        ),
+        cart_reader_fn=MagicMock(return_value=state),
+        event_callback=lambda msg, payload: events_deadline.append(msg),
+    )
+    dl_result = agent_deadline.run()
+    assert dl_result.status == "fatal_error"
+    assert "Execution deadline exceeded" in (dl_result.error or "")

@@ -63,6 +63,7 @@ class StepRecord(BaseModel):
 
     step: int = Field(..., ge=1)
     action: AgentAction
+    selector: Optional[str] = None
     raw_screenshot: str
     annotated_screenshot: str
     verification: VerificationResult
