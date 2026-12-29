@@ -7,11 +7,11 @@
 ![Playwright](https://img.shields.io/badge/Browser-Playwright-2EAD33)
 ![Streamlit](https://img.shields.io/badge/UI-Streamlit-FF4B4B?logo=streamlit&logoColor=white)
 ![Tests](https://img.shields.io/badge/Tests-44_passing-brightgreen)
-![Live validation](https://img.shields.io/badge/Live_reproduction-unverified-orange)
+![Live validation](https://img.shields.io/badge/Live_reproduction-Ollama_verified-brightgreen)
 
 **ReproAI is a visual bug reproduction agent that turns natural-language bug reports into browser actions, deterministic verification, screenshot evidence, and executable Playwright regression tests.** Built for HACKCEMBER'26 at Parul University.
 
-> **Validation disclosure:** Complete live autonomous reproduction is **unverified**. The verified demonstration uses explicitly simulated model actions with a real Playwright browser and deterministic Python checks. Gemini inference is blocked by repeated 503 responses; Hugging Face inference is blocked by HTTP 402 billing requirements. Local Ollama integration is mock-tested; live `gemma4:e2b` testing is **pending**. The badges describe local test results, not CI or live model success.
+> **Validation disclosure:** Full live autonomous reproduction has been verified locally with **Ollama `gemma4:e2b`**: **108.159 seconds**, **6 autonomous actions**, **$0.00 expected versus -$20.00 displayed**, and **26 valid screenshots**. The generated regression fails on the buggy original and passes on a fixed temporary copy. Gemini cloud execution remains blocked by repeated 503 responses; Hugging Face returned HTTP 402. The separate five-step, $64/$44 example and published screenshots below remain explicitly **simulated**. The test badge describes a local 44-test run, not hosted CI.
 
 ## The problem
 
@@ -68,7 +68,7 @@ flowchart TD
 | `LLM_PROVIDER=huggingface` | Hugging Face directly | Uses configured model and inference provider. Billing and model availability apply. |
 | `LLM_PROVIDER=ollama` | Local Ollama directly | Uses the official Python SDK; no automatic model download. |
 
-A successful, validated response makes that provider/model **sticky** for subsequent steps in the same client. Retries repeat inference calls, never already executed browser actions. Request timeouts and backoff use the remaining execution budget. SDK timeouts do not provide hard process cancellation; the final live validation used an external 120-second process limit.
+A successful, validated response makes that provider/model **sticky** for subsequent steps in the same client. Retries repeat inference calls, never already executed browser actions. Request timeouts and backoff use the remaining execution budget. SDK timeouts do not provide hard process cancellation; the final cloud validation used an external 120-second process limit. The successful local CPU validation used a 600-second agent budget.
 
 Ollama defaults to a 4096-token context and `think=False` to reduce latency. If thinking control is explicitly unsupported, the adapter retries without that parameter within the remaining request budget. `OLLAMA_THINK=auto` omits it from the outset.
 
@@ -126,7 +126,7 @@ Edit `.env` locally. It is ignored by Git. Keep only real credentials in that fi
 | `OLLAMA_NUM_CTX` | `4096` | Local context size; larger contexts need more memory. |
 | `OLLAMA_THINK` | `false` | `false`, `true`, or `auto`. |
 
-For local inference, install/start Ollama and prepare the model separately, then select `LLM_PROVIDER=ollama`. This repository does not download models. Live local validation is pending. Cloud mode sends the demo screenshot and prompt to the selected service; use synthetic data for demonstrations.
+For local inference, install/start Ollama and prepare the model separately, then select `LLM_PROVIDER=ollama`. This repository does not download models. Live local reproduction with `gemma4:e2b` has been verified; see the validation results below. Cloud mode sends the demo screenshot and prompt to the selected service; use synthetic data for demonstrations.
 
 ### Run the demo
 
@@ -136,7 +136,7 @@ For local inference, install/start Ollama and prepare the model separately, then
 4. For the verified offline demonstration, enable **Simulated Demo Mode (API Outage Fallback)**. This executes a fixed action sequence, not live model reasoning.
 5. Click **Start Investigation**, inspect screenshots and expected/actual totals, and download the reports and regression test.
 
-For live provider execution, leave simulated mode disabled and configure a working provider. This does not imply that live reproduction has already been validated.
+For live provider execution, leave simulated mode disabled and configure a working provider. Local Ollama reproduction has been validated; cloud-provider end-to-end reproduction remains unverified. Individual live runs can take different actions and have different durations.
 
 ## Demonstration and evidence
 
@@ -185,12 +185,19 @@ Run the complete published example:
 | --- | --- |
 | Automated suite | **44 passing tests**, including mocked provider tests and real Playwright integration tests. |
 | Simulated end-to-end reproduction | **5 steps**, 3.087 seconds in the recorded run. This is not a live inference latency measurement. |
-| Deterministic verification | **$64.00 expected / $44.00 actual**; stale discount confirmed. |
-| Evidence | 20 valid PNGs checked in the recorded run; 10 selected after-action screenshots published here. |
+| Simulated deterministic verification | **$64.00 expected / $44.00 actual**; stale discount confirmed. |
+| Simulated evidence | 20 valid PNGs checked in the recorded simulated run; 10 selected after-action screenshots published here. |
 | Generated regression | Fails on buggy demo; passes on a fixed temporary copy. |
 | Final live Gemini-first attempt | Both Gemini models returned 503; Hugging Face fallback returned 402. Zero actions completed, stopped within nine seconds. |
-| Full live autonomous reproduction | **Unverified.** Earlier partial live execution is not complete reproduction. |
-| Local Ollama | Adapter and mocked tests complete; **live testing pending**. |
+| Full live autonomous reproduction | **Verified locally with Ollama `gemma4:e2b`**, simulation disabled: **108.159 seconds**, **6 autonomous actions**, within a 600-second CPU budget. |
+| Live deterministic verification | **$0.00 expected / -$20.00 displayed** after removing the only discounted item; the old $20 discount remained on an empty cart. |
+| Live evidence and reports | **26 PNGs validated** (probe plus E2E screenshots); JSON and Markdown reports generated and checked. |
+| Live regression test | Generated from actual model-selected actions; **fails on buggy original and passes on a fixed temporary copy**. |
+| Local Ollama capabilities | Combined screenshot input and native tool calling verified; 4096-token context with no observed truncation. |
+
+The successful live run was not the simulated five-step sequence. Gemma independently chose: add headphones → remove headphones → enter `SAVE20` → add headphones → apply coupon → remove headphones. The final empty cart displayed `-$20.00`; reports format the same numeric value as `$-20.00`. This negative-currency formatting discrepancy does not change the verification result.
+
+Live validation artifacts are retained locally under `artifacts/reports/ollama_live_validation/20261229_164801/` and `artifacts/screenshots/ollama_live_20261229_164801/`. These runtime directories are ignored by Git; the published `docs/evidence/` files remain simulated evidence. Timing is a recorded result, not a performance guarantee.
 
 Run the maintained suite without external inference:
 
@@ -223,27 +230,72 @@ ReproAI/
 
 ## Limitations
 
-- Complete live autonomous reproduction is not verified; cloud availability/billing and local model readiness remain blockers.
+- Local Ollama live reproduction is verified for the controlled stale-discount scenario. Gemini and Hugging Face end-to-end execution remain unverified because of availability/billing failures.
 - The current verifier and generated `#total-value` assertion target the stale-discount cart scenario. Other seeded demo bugs are not supported end-to-end.
 - Allowed targets are local HTTP(S) hosts or files inside `demo_site/`; arbitrary public-site investigation is outside the MVP.
 - Set-of-Mark depends on visible DOM elements. Canvas interfaces, complex frames, and unstable selectors need additional handling.
-- A 4096-token context may truncate long histories. Local CPU inference latency and tool-call reliability remain unmeasured.
+- A 4096-token context may truncate long histories. No truncation occurred in the recorded live run; broader CPU latency and tool-call reliability still need repeated measurement.
 - Deadlines bound requests and retry scheduling, but do not guarantee hard cancellation of all in-flight SDK/browser work. The dashboard deadline is not a strict process timeout.
 - Reports currently contain the target URL and file paths. Review artifacts before sharing. Simulated provenance is explicit in the curated evidence and dashboard; the run schema does not enforce a separate provenance field.
 - Dependency minimum versions are listed; the environment is not lockfile-pinned. No hosted CI result is claimed.
 
 ## Next steps
 
-1. Validate combined screenshot input and native tool calling on local `gemma4:e2b`, then measure a complete live reproduction.
+1. Repeat the successful local `gemma4:e2b` reproduction across more reports and measure reliability and latency distributions.
 2. Add reliable overall cancellation and measure provider latency and success rates.
 3. Generalize verification strategies and regression assertions to additional bug types.
 4. Improve selector durability, context budgeting, and browser coverage.
 5. Add CI, pinned dependencies, and stronger provenance metadata for shareable reports.
 
-The current submission demonstrates the complete browser → verification → evidence → regression pipeline in simulated mode, with Gemma provider integrations ready for further live validation.
+The current submission demonstrates the complete browser, verification, evidence, and regression pipeline in both simulated mode and a verified local Ollama run. Cloud-provider validation and broader reliability testing remain future work.
 
-## Static project website
+## Deployment & Live Demo
 
-The Cloudflare Pages showcase lives in [`website/`](website/README.md). It presents the project and recorded simulated evidence, with an unchanged interactive copy of the controlled buggy store at `/demo/`. It has no backend and does not run the Python agent.
+### Permanent static showcase
 
-Deployment: framework **None**, root directory **website**, build command **exit 0**, output directory **.**, production branch **main**, no environment variables. See [deployment instructions](website/README.md) for local preview and configuration details.
+- **Project showcase:** [reproai.purveshpatil442.workers.dev](https://reproai.purveshpatil442.workers.dev)
+- **Interactive buggy application:** [reproai.purveshpatil442.workers.dev/demo/](https://reproai.purveshpatil442.workers.dev/demo/)
+
+The permanent Cloudflare Workers deployment serves the static files in `website/`: project information, recorded simulated evidence, and an unchanged interactive copy of the controlled buggy store. Visitors can manually reproduce the cart bug. **It does not run Streamlit, Playwright, Ollama, or the Python agent.** The local live validation results above are newer than the static showcase's original simulated-evidence presentation.
+
+### Temporary full-agent access through Cloudflare Tunnel
+
+The full Streamlit agent can be accessed remotely through Cloudflare Tunnel while **Streamlit, Ollama, and Playwright run on the host machine**. Cloudflare forwards the dashboard traffic; inference and browser automation stay on the host. This setup is separate from the permanent static website.
+
+After installing the project dependencies and `cloudflared`, ensure Ollama is running with `gemma4:e2b` installed. Set the following in the host's ignored `.env`:
+
+```dotenv
+LLM_PROVIDER=ollama
+OLLAMA_MODEL=gemma4:e2b
+OLLAMA_HOST=http://localhost:11434
+OLLAMA_NUM_CTX=4096
+OLLAMA_THINK=false
+```
+
+From the repository root, start Streamlit in terminal 1:
+
+```powershell
+.\.venv\Scripts\python.exe -m streamlit run app.py --server.address 127.0.0.1 --server.port 8501
+```
+
+In terminal 2, create the temporary tunnel:
+
+```powershell
+cloudflared tunnel --url http://127.0.0.1:8501
+```
+
+Share the generated HTTPS `trycloudflare.com` URL with the judges. The URL is temporary and may change when the tunnel restarts. Keep the host awake and both terminal processes and Ollama running throughout the demonstration. Stop the tunnel when the demonstration ends. A basic Quick Tunnel link is public to anyone who has it; use Cloudflare Access for restricted sharing. See [Cloudflare's preview instructions](https://developers.cloudflare.com/pages/how-to/preview-with-cloudflare-tunnel/).
+
+In the dashboard, leave **Simulated Demo Mode unchecked**, select the default host-local demo target, and set the **Overall Deadline to 600 seconds** for CPU inference. The target is interpreted on the host, not the judge's machine. The agent's existing URL restrictions do not permit the public Workers storefront as an investigation target; use the bundled demo or approved localhost URL.
+
+**Timeout caveat:** the committed dashboard currently sets a 30-second per-request timeout, independently of the overall deadline. The recorded 108.159-second validation used a 600-second request allowance, and its slowest decision took 45.863 seconds. Setting only the dashboard's overall deadline to 600 seconds does not raise that request limit. The tunnel changes accessibility, not inference speed or timeout behavior. Remote tunnel access instructions are provided here; an end-to-end judge connection through a tunnel has not been validated in this run.
+
+### Static deployment source and configuration
+
+The static showcase source remains in [`website/`](website/README.md). To deploy it through Workers from the repository root:
+
+```bash
+npx wrangler deploy --assets=./website --name=reproai --compatibility-date=2026-12-17
+```
+
+The existing Cloudflare Pages alternative is also preserved: framework **None**, root directory **website**, build command **exit 0**, output directory **.**, production branch **main**, and no environment variables. See [deployment instructions](website/README.md) for local preview and Pages configuration. Publish only the static website folder, never `.env`, the virtual environment, or the full agent's runtime files.
