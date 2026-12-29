@@ -1,4 +1,4 @@
-﻿# ReproAI
+# ReproAI
 
 ### From bug report to verified reproduction evidence.
 
@@ -241,3 +241,9 @@ ReproAI/
 5. Add CI, pinned dependencies, and stronger provenance metadata for shareable reports.
 
 The current submission demonstrates the complete browser → verification → evidence → regression pipeline in simulated mode, with Gemma provider integrations ready for further live validation.
+
+## Static project website
+
+The Cloudflare Pages showcase lives in [`website/`](website/README.md). It presents the project and recorded simulated evidence, with an unchanged interactive copy of the controlled buggy store at `/demo/`. It has no backend and does not run the Python agent.
+
+Deployment: framework **None**, root directory **website**, build command **exit 0**, output directory **.**, production branch **main**, no environment variables. See [deployment instructions](website/README.md) for local preview and configuration details.
